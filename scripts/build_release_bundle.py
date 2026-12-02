@@ -129,7 +129,11 @@ def main() -> int:
     entries = verify_zip(zip_path)
     zip_sha256 = sha256_of_file(zip_path)
     size_bytes = os.path.getsize(zip_path)
-    zip_url = f"{str(args.site_base).rstrip('/')}/skills/{skill_name}.zip"
+    # 文件名后面带 ?v=<版本>（2026-12-02）：
+    # `/skills/*.zip` 是静态文件，CDN 会缓存旧包；同一个文件名的旧缓存会让
+    # 客户端「清单已更新、压缩包还是上一版」，sha256 校验直接失败。
+    # 带上版本参数后每次发版都是新的缓存键，不用等 CDN 刷新。
+    zip_url = f"{str(args.site_base).rstrip('/')}/skills/{skill_name}.zip?v={version}"
 
     metadata = build_metadata(
         skill_name=skill_name,

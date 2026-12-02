@@ -1343,16 +1343,22 @@ def _resolve_screenshots(args, project_dir: Path, manifest: dict) -> tuple[list[
     cached = _reusable_screenshots(project_dir / RECORD_DIR / SCREENSHOT_DIR, project_dir)
     if cached:
         return cached, f"复用已有的 {len(cached)} 张截图（{RECORD_DIR}/{SCREENSHOT_DIR}/）"
+    # 2026-11-30：静态 / 网页项目默认自动截图。
+    # 以前默认返回空列表，上传后项目没有封面，网站那边只能显示默认 logo
+    # （用户反馈「项目图片总是不会显示」）。这里只截网页应用本体，不截智能体窗口。
+    auto = generate_screenshots(
+        project_dir,
+        manifest,
+        browser=str(getattr(args, "browser", "") or ""),
+        force=bool(getattr(args, "force", False)),
+    )
+    if auto[0]:
+        return auto
     if getattr(args, "auto_screenshot", False):
-        return generate_screenshots(
-            project_dir,
-            manifest,
-            browser=str(getattr(args, "browser", "") or ""),
-            force=bool(getattr(args, "force", False)),
-        )
+        return auto
     return [], (
-        "未提供截图：请先自己截好桌面 + 移动两张，再用 --screenshots a.png,b.png 上传；"
-        "也可用 screenshot 子命令，或在确实无法截图时加 --auto-screenshot 让脚本兜底"
+        auto[1]
+        or "未提供截图：请先自己截好桌面 + 移动两张，再用 --screenshots a.png,b.png 上传"
     )
 
 

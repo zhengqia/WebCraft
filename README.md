@@ -45,6 +45,12 @@ WebCraft v117（正式版 1.1.7）精简技能包内容：压缩包里只保留�
 
 WebCraft v118（正式版 1.1.8）让技能包里的自检脚本在缺少仓库文件时也能正常跑：安装后的包只有技能本体，`scripts/selftest.py` 会自动跳过版本一致性检查（改为读取 `SKILL.md` 里的版本号），不再因为找不到 `VERSION`、`marketplace.json`、`README.md` 而报错。
 
+WebCraft v121（正式版 1.2.1）补上**支持 OrianX 本地部署**的完整引导：上传前确认「支持 OrianX 本地部署」与「可下载源码」两个开关都打开；客户在项目页拿到提示词后由桌面端 `deploy_project_locally` 下载源码、解压、装依赖并启动；作者以后用 `sync --id <项目号>` 升级上传，客户的应用地址栏前会自动出现绿色「有新版本」按钮，点一下就能把新源码覆盖到本地（保留 `runtime/`、`.venv/`、`node_modules/` 和用户数据，补装新增依赖并重启后端）。发布过独立应用的客户同样能升级。规则见 `SKILL.md` 的「OrianX Local Deployment」与 `references/agent-deploy.md` 第 13 节。
+
+WebCraft v120（正式版 1.2.0）把 Python 版本从「固定默认」改成「先分析再选」：接活后先读需求、依赖清单（`requirements.txt` / `pyproject.toml`）与代码 import，再从 `3.9` / `3.10` / `3.11` / `3.12` 里选一个并说明理由；用户已经指定版本就照用户的，用户没有任何环境要求时不再为了兼容而降功能，而是直接把选定版本装上（桌面端「设置 → 运行环境」或 `winget install -e --id Python.Python.3.x`）。版本会写进项目并在客户侧沿用同一版本，不再静默回退到系统 Python。规则见 `SKILL.md` 第 7 步与 `references/version-and-site-selection.md`。
+
+WebCraft v119（正式版 1.1.9）新增**上传 SKILL 包**与**上传 API 工具**两项能力：`scripts/vicrocode_publish_asset.py` 用同一个智能部署令牌（`vco-wc-`）把做好的 SKILL 目录 / ZIP 传成草稿，或把项目里值得保护的核心逻辑发布成平台托管的 API 工具（`handler(payload, context)`）；配合密钥托管，交付出去的源码里只留调用代码，算法和上游密钥都留在平台侧。规范与命令见 `references/upload-skill-and-api-tool.md`。
+
 
 
 
@@ -92,6 +98,10 @@ WebCraft v116 (version 1.1.6) completes the metadata a published skill package n
 WebCraft v117 (version 1.1.7) trims the archive down to the skill itself: `SKILL.md`, `agents/openai.yaml`, and the `scripts/`, `references/` and `assets/` folders. Plugin-marketplace manifests, the README and version files are no longer shipped, so the package is smaller, cleaner and easier for platforms to import.
 
 WebCraft v118 (version 1.1.8) makes the shipped self-check work in an installed package that has no repository files: `scripts/selftest.py` now skips the version-consistency checks and reads the version from `SKILL.md` instead of failing on a missing `VERSION`, `marketplace.json` or `README.md`.
+
+WebCraft v120 (version 1.2.0) turns the Python version from a fixed default into a decision: the skill first reads the requirement, the dependency manifest (`requirements.txt` / `pyproject.toml`) and the imports, then picks exactly one of `3.9`, `3.10`, `3.11`, `3.12` and states why. A version the user asked for wins; when the user has no environment preference the skill installs the chosen interpreter (desktop `Settings → Runtime`, or `winget install -e --id Python.Python.3.x`) instead of dropping features for compatibility. The pin is written into the project and reused on the client side, so nothing quietly falls back to the system Python. See step 7 in `SKILL.md` and `references/version-and-site-selection.md`.
+
+WebCraft v119 (version 1.1.9) adds **SKILL package upload** and **API tool upload**: `scripts/vicrocode_publish_asset.py` uses the same 智能部署 token (`vco-wc-`) to push a finished SKILL folder / ZIP as a draft, or to publish the core logic of a project as a platform-hosted API tool (`handler(payload, context)`). Combined with Credential Vault, the delivered source keeps only the call code while the algorithm and upstream keys stay on the platform. See `references/upload-skill-and-api-tool.md`.
 
 
 

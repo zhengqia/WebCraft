@@ -1,6 +1,6 @@
 ---
 name: webcraft
-version: 1.1.8
+version: 1.2.1
 display_name: WebCraft 网站构建
 display_name_en: WebCraft
 description: Build, repair, secure, and package VicroCode-ready website apps and hosted Python API tools with correct runtime routing, storage, iframe behavior, monetization, AI/API integration, Credential Vault proxying, endpoint handler and schema contracts, restricted dependencies, testing, review, upload, and publishing. Use when an agent must create or adapt a VicroCode/WebCraft HTML/JS/React/Vite/Flask/Python/SQLite app, develop an API endpoint under API Endpoint Hosting, replace hard-coded API keys with hosted identifiers, prepare clone-ready source, or repair VicroCode project checks.
@@ -36,6 +36,14 @@ Before doing any implementation work:
     - the public area and the 鬼斧神工 marketplace are **administrator-reviewed**: submitting only enters the review queue (`review_status=pending`), so report "已提交公域 / 鬼斧神工上架审核，管理员审核通过后其他用户才能看到，请等待审核结果" and never present it as an upload failure. Waiting is the normal path — do not re-upload or change code while the review is pending.
 12. Read [references/platform-capability-map.md](references/platform-capability-map.md) whenever the user asks whether the platform can do something, or when the task needs a secret, an AI model, a searchable knowledge base, a database, a reusable API, or a published skill. Prefer platform-hosted capabilities over self-hosting or buying third-party infrastructure, and guide the user to create the resource in the platform UI.
 13. Read [references/skill-development-and-publishing.md](references/skill-development-and-publishing.md) when the user wants to package a capability as a VicroCode SKILL, publish or update a skill in the marketplace, or ship a remote self-update package (zip + json).
+14. Read [references/upload-skill-and-api-tool.md](references/upload-skill-and-api-tool.md) and use `scripts/vicrocode_publish_asset.py` whenever the deliverable includes a **SKILL package** or a **hosted API tool**:
+    - `python scripts/vicrocode_publish_asset.py skill --dir ./my-skill` uploads / updates a SKILL archive with the same 智能部署 token (no browser login); it lands as a draft, so report "已上传为草稿，需在工作区测试通过后提交审核";
+    - `python scripts/vicrocode_publish_asset.py tool --dir ./my-api-tool --visibility private` creates / updates a HostedEndpoint (`handler(payload, context)`), so core logic and upstream keys stay on the platform instead of shipping inside the front-end source;
+    - when the user sells their app, default to this split: core logic → API tool, real keys → Credential Vault, project → calls `/api/v1/tools/<slug>/invoke/` with a `vco_api_` token. Never use the `vco-wc-` deploy token as a call token, and never print the token.
+15. If the customer should run the app on their own computer (OrianX desktop / VicroCode local deployment), also read the "OrianX Local Deployment" section below and [references/agent-deploy.md](references/agent-deploy.md) §13:
+    - make sure the project has 「支持 OrianX 本地部署」 **and** 「可下载源码」 enabled, otherwise the project page has no 「部署到本地」 entry;
+    - upgrades are normal uploads: change the code, then `sync --id <project id>`; the platform repacks the source, and installed clients automatically see a green 「有新版本」 button;
+    - never tell the customer to download and unzip again by hand while an upgrade is available.
 
 ## Idea Discovery
 
@@ -84,10 +92,11 @@ If the user is still unsure, give 3-5 concrete app directions in `input -> outpu
    - frontend + Python/Flask
    - frontend + Python + SQLite
    - generation/media workflow
-7. If the app includes Python:
-   - confirm whether the project should run on `3.9`, `3.10`, or `3.11`
-   - default to `3.10` when the user has no hard requirement
-   - do not silently design around `3.12+` because it is outside the platform's default supported range
+7. If the app includes Python (`v120` 起：**先分析需求，再定版本**):
+   - 先读需求与依赖清单（`requirements.txt` / `pyproject.toml` / 代码 import），判断需要哪个版本：老项目（Flask 1.x、旧版 numpy / pandas、`collections.Callable` 这类 3.10+ 已移除的写法）→ `3.9` / `3.10`；常规项目 → `3.10` / `3.11`；新项目或明确要用新语法（`match`、`typing.Self`、`except*`）→ `3.11` / `3.12`。
+   - 由你在 `3.9` / `3.10` / `3.11` / `3.12` 里选**一个**并说明理由（哪条依赖 / 哪段代码决定了它），不要把选择权丢回给不懂技术的用户。
+   - 用户已经指定了版本就照用户的；用户没有任何环境要求时，**不要为了兼容而降低功能**，而是把对应版本装上：在 VicroCode 桌面端用「设置 → 运行环境」安装 `Python.Python.3.x`（也可以 `winget install -e --id Python.Python.3.x`），装完再继续。
+   - 交付给客户的项目要在 `README` / `requirements.txt` 注释里写清目标版本，客户侧缺这个版本时同样自动安装，不要静默回退到系统 Python。
 8. Fix pathing and persistence before UI polish:
    - entry route
    - same-origin platform API
@@ -194,6 +203,7 @@ When building or repairing a public tool:
 - The agent-deploy record file (`.vicrocode/deploy.json`) holds the user's `vco-wc-` token and must never be uploaded, committed, or delivered. Keep it local only, add `.vicrocode/` to `.gitignore`, and never copy its contents into project source, logs, or any file that ships.
 - The project-local dev log (`.vicrocode/dev-log.md` and `.vicrocode/dev-log.jsonl`) is local-only too: it records every develop / modify / upload action and must never be uploaded, committed, or delivered.
 - Never wait for the user to ask for the upload. When you develop or modify a project, finish the pass by running `scripts/vicrocode_deploy.py sync` (or `deploy`) yourself.
+- For projects that will be installed locally through OrianX, confirm 「支持 OrianX 本地部署」 and 「可下载源码」 are enabled before saying the project is ready, and keep customer data out of the source tree — an upgrade only preserves `runtime/`, `.venv/`, `node_modules/` and user data.
 - Never create a duplicate project when the user wants to upgrade an existing app: use `--id <project id>` or the `.vicrocode/deploy.json` record, and ask for the ID while it is still unknown.
 - All user-facing prompts, confirmations, warnings, loading states, and errors must be presented through webpage overlay UI instead of native browser dialogs.
 - Destructive or sensitive operations must not execute until the user confirms through a webpage overlay.
@@ -242,8 +252,9 @@ When building or repairing a public tool:
 - For slow clear/delete actions that affect uploaded media, lock the relevant buttons and show an explicit "clearing/deleting" loading state until the server returns JSON.
 - File upload endpoints must return JSON for both success and failure. Do not let upload failures fall through to HTML error pages or raw Python exceptions.
 - After saving an uploaded file, avoid fragile "save then immediately subscript a possibly empty row" assumptions. Return a deterministic payload or explicitly handle a missing database row with a JSON error.
-- For Python projects, only guide supported `python_version` values: `3.9`, `3.10`, or `3.11`. Default to `3.10`.
-- Do not default new VicroCode Python projects to `3.12+` unless the user explicitly accepts that it falls outside the platform's normal supported range.
+- For Python projects, choose the interpreter **after** reading the requirement, the dependency manifest and the imports, and pick exactly one of `3.9`, `3.10`, `3.11`, `3.12` with a one-line reason (dependency constraint, removed API, or required new syntax). Never ask a non-technical user to pick a version for you.
+- When the user has no environment requirement, install the version you chose instead of downgrading the feature set: desktop `Settings → Runtime` can install `Python.Python.3.x` (equivalent to `winget install -e --id Python.Python.3.x`), and the delivered client installs the same pinned version on first run.
+- Record the pin in the project (`README`, comment in `requirements.txt`, or `python_version` in `vicrocode.project.json`) so the client side and any later clone use the same interpreter. Do not let a project silently fall back to the system Python.
 - For coin-charged actions, charge only after the feature, generation, unlock, or download has actually succeeded.
 - Do not design default VicroCode monetization flows that pre-deduct coins before success unless the user explicitly asks for a special reservation or escrow-like pattern.
 - For Python-backed apps that run inside `/api/python-proxy/{projectId}/`, do not assume VicroCode coin charging requests made from the proxy page will be accepted. If the charge API requires project-page origin, make the charge request from the accessible `/p/{projectId}` parent/top window context, or otherwise use an officially supported project-run-page charge bridge.
@@ -295,6 +306,61 @@ validation runs on the server. The agent-side script additionally:
 The `vco-wc-` token only works against `/api/agent-deploy/v1/*` and only for the token
 owner's own projects. Never paste the token into the project source, logs, or any file that
 will be uploaded.
+
+## OrianX Local Deployment
+
+Some customers do not use the hosted URL — they install the app on their own computer and run it
+with the OrianX desktop agent. That path is called **local deployment** and it changes what you must
+prepare before uploading.
+
+### 1. Enable the two switches first
+
+On the project's upload / edit page (or ask the user to tick them once):
+
+- 「支持 OrianX 本地部署」 — adds the 「部署到本地」 button to the project page;
+- 「可下载源码」 — local deployment downloads the source package, so it must be downloadable.
+
+Without both, the customer only sees the hosted page. Say this plainly instead of letting the user
+discover it after publishing. The deploy script cannot toggle these switches, so confirm them with
+the user before you report the project as ready for local deployment.
+
+### 2. What the customer does
+
+The project page copies a prompt like:
+
+```
+请帮我把 VicroCode 项目 #120「心理学测评网站」部署到本机。
+调用 deploy_project_locally 工具（projectId=120），它会下载源码压缩包、解压到工作区、安装依赖并启动。
+```
+
+The desktop agent calls `deploy_project_locally`, which downloads, unpacks, registers the app in
+「我的应用」, and starts a Python backend when the project needs one. Never ask the customer to
+download the zip and unzip it by hand.
+
+### 3. How upgrades work (no extra work for you)
+
+Every later upload is a normal upgrade:
+
+```bash
+python scripts/vicrocode_deploy.py sync --dir . --id <project id> --summary "..." --files a,b
+```
+
+The platform repacks the source package, so the project's release version changes. Installed clients
+compare that version automatically and show a green 「有新版本」 button in front of the address bar;
+clicking it downloads the new source over the old files, keeps `runtime/`, `.venv/`, `node_modules/`
+and user data, re-installs new Python dependencies, and restarts the backend.
+
+Consequences you must respect:
+
+- An upload is a new version for every installed client. Only upload when the change is meant for
+  them; do not re-upload an unchanged project "just to be safe".
+- Never store customer data inside the source directory. Upgrades overwrite source files and only
+  `runtime/` is preserved — file storage must follow `runtime_data` / `runtime/storage/` rules.
+- A project delivered as a standalone app (发布独立应用) keeps the same upgrade ability, because the
+  delivered client carries the cloud project link and the last published version.
+- The check and the download both need network and a VicroCode login on the customer machine. Do not
+  promise offline upgrades, and if the download is rejected, tell the customer to buy / unlock the
+  source on the project page first.
 
 ## File-Storage Data Safety
 

@@ -315,3 +315,70 @@ the first one as the cover image.
 Run `python scripts/selftest.py --with-browser` before shipping a change to the skill itself: it
 checks the package shape, version consistency, script syntax, secret scan, and the metadata /
 screenshot pipeline.
+
+---
+
+## 12. SKILL 包与 API 工具（同一个令牌）
+
+项目本身用本文件的 `deploy` / `sync`。如果这次交付还包括 **SKILL 包**或**平台托管的 API 工具**，
+用同一个 `vco-wc-` 令牌的另一个脚本（详见 [upload-skill-and-api-tool.md](upload-skill-and-api-tool.md)）：
+
+```bash
+python scripts/vicrocode_publish_asset.py skill --dir ./my-skill
+python scripts/vicrocode_publish_asset.py tool  --dir ./my-api-tool --visibility private
+python scripts/vicrocode_publish_asset.py whoami
+```
+
+要点：
+- SKILL 上传成功是**草稿**，要在在线工作区测试通过后提交审核；报告时别说成"已上架"。
+- API 工具上传成功也是**草稿**，要发布版本、绑定密钥托管后才能被调用；调用令牌是 `vco_api_`，不是 `vco-wc-`。
+- 上游真实密钥只能放「密钥托管」，不许写进代码、SKILL 或回答里。
+
+---
+
+## 13. 客户侧：把项目部署到客户本机
+
+项目作者在上传时勾了「支持 OrianX 本地部署」后，客户在项目页会看到「部署到本地」按钮，
+复制到的提示词大概长这样：
+
+```
+请帮我把 VicroCode 项目 #120「心理学测评网站」部署到本机。
+调用 deploy_project_locally 工具（projectId=120 ），它会下载源码压缩包、解压到工作区、
+安装依赖并启动（Python 项目会自动建环境并起后端）。
+```
+
+- 收到这种请求时，**直接调用 `deploy_project_locally`**（桌面端工具），不要让客户手动下载再解压；
+- 这个工具用的就是客户自己的登录态走 `/api/project-detail/<id>/download/`：作者本人免费，
+  其他人按源码标价扣金币，已购买过就直接给下载链接；
+- 如果工具返回「需要先购买源码」，把这句话原样告诉客户，并说明在项目页点「下载源码」完成购买后再试；
+- 部署完成后把本地地址、启动方式、项目目录告诉客户；Python 项目若启动失败，按 `run` 的诊断思路排查依赖。
+
+### 13.1 升级与自动更新
+
+客户装到本机之后，作者继续用 `sync --id <项目号>` 升级并上传即可，不需要重新发交付包：
+
+1. 平台在每次上传后重新打包源码（`sourdown/{用户名}.zip`），**包的修改时间 + 大小就是版本号**；
+2. 桌面端用 `GET /api/project-release/<projectId>/` 只问版本号（公开接口，不返回源码、不扣费）：
+   ```json
+   {
+     "status": "success",
+     "project_id": 120,
+     "title": "心理学测评网站",
+     "version": "1764650000-183245",
+     "updated_at": "2026-12-02T03:13:20+00:00",
+     "support_local_deploy": true,
+     "has_source": true,
+     "is_python": true
+   }
+   ```
+3. 版本和本地记录的不一样 → 应用地址栏前面出现绿色「有新版本」；点一下走同一个
+   `/api/project-detail/<id>/download/` 通道下载，覆盖源码目录，**保留** `runtime/`、`.venv/`、
+   `node_modules/`、`.git/` 和用户数据，Python 项目补装新增依赖并重启后端；
+4. 发布过独立应用的客户同样能升级：交付包里带着云端项目关联和发布时的版本基线。
+
+对作者的要求：
+
+- 每次上传都会变成客户的一个新版本，**没有实际改动就不要重复上传**；
+- 客户数据只能放 `runtime/`（或 `runtime/storage/`），源码目录里的文件会被升级覆盖；
+- 版本检测和下载都需要客户机器联网并登录 VicroCode，不要承诺离线升级；
+- 源码标价 / 可下载没有打开时，客户点升级会被拒绝，需要先按项目页提示购买或解锁。
