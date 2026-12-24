@@ -147,6 +147,88 @@ def check_metadata_generation() -> Path:
     sys.path.insert(0, str(SCRIPTS_DIR))
     import vicrocode_deploy as vd  # noqa: WPS433 - 同目录脚本，运行时导入
 
+    probes = ['.probe_row.py', '.probe-test.py', 'sub/.verify_layout.py', '.chk-320.png', '.now-m.png', '.shots/desk.png']
+    check('发布排除临时脚本和截图，保留运行文件', all(vd.is_ignored(n) for n in probes) and
+          not any(vd.is_ignored(n) for n in ['main.py', 'app.py', 'assets/theme.css', 'screenshots/cover.png']))
+    # 缓存绕过（2026-12-20）：线上静态资源经 CDN 缓存 7 天，文件名不变就等于「传了没生效」。
+    # 上传时按内容给 css/js 引用加 ?v=，内容不变地址不变，内容一变立刻换地址。
+    stamp_dir = Path(tempfile.mkdtemp(prefix="webcraft-stamp-"))
+    (stamp_dir / "assets").mkdir()
+    (stamp_dir / "index.html").write_text(
+        '<link rel="stylesheet" href="./style.css?v=keep" /><link rel="stylesheet" href="./assets/t.css" />'
+        '<script src="./app.js"></script><img src="./logo.png" />',
+        encoding="utf-8",
+    )
+    for name, body in (("style.css", "a{}"), ("app.js", "1"), ("assets/t.css", "b{}")):
+        path = stamp_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    with tempfile.TemporaryDirectory() as folder:
+        site = Path(folder)
+        for name in ("index.html", "tools/_ls.py", "tools/_recent.py", "js/app.js"):
+            path = site / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("test", encoding="utf-8")
+        files, omitted = vd.collect_files(site)
+        check("静态页面自动排除 tools 内 Python，保留原文件", vd.static_page_package(files)
+              and len(omitted) == 2 and (site / "tools/_ls.py").exists())
+        explicit = ["index.html", "tools/_ls.py", "js/app.js"]
+        check("手选清单也排除工具脚本", vd.static_page_package(vd.collect_files(site, explicit)[0]))
+        declared = {"python": {"entry_file": "tools/_ls.py"}}
+        check("保留声明的后端入口", "tools/_ls.py" in dict(vd.collect_files(site, explicit, declared)[0]))
+        (site / "tools/server.py").write_text("test", encoding="utf-8")
+        check("保留子目录后端", "tools/server.py" in dict(vd.collect_files(site)[0]))
+        (site / "tools/server.py").unlink()
+        from unittest.mock import patch
+        from contextlib import redirect_stdout, redirect_stderr
+        import io
+        previous = {"project_id": 25, "directory_name": "old", "project_kind": "python",
+                    "last_package_hash": vd.package_hash(files)}
+        def deploy(*extra):
+            opts = vd.build_parser().parse_args(["deploy", "--dir", folder, "--no-screenshot", "--no-save", *extra])
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return vd.command_deploy(opts)
+        with patch.object(vd, "resolve_config", return_value=("fake", "https://example.invalid", previous)), \
+                patch.object(vd, "_project_state", return_value={"is_python": True}) as state, \
+                patch.object(vd, "_stop_project") as stop, patch.object(vd, "http_call") as request, \
+                patch.object(vd, "_probe_project_by_name", return_value={"target_action": "create"}) as probe:
+            check("静态与旧类型冲突时不上传、不停服", deploy() != 0 and not request.called and not stop.called)
+            state.reset_mock()
+            request.return_value = (200, {"status": "ok", "data": {"project_id": 26, "action": "create"}})
+            check("已绑定时拒绝换址和改绑编号", deploy("--project-name", "fresh", "--create") != 0
+                  and deploy("--id", "26") != 0 and not request.called and not stop.called)
+            previous.clear()
+            created = deploy("--project-name", "fresh", "--create")
+            sent = json.loads(dict(request.call_args.kwargs["fields"])["manifest"]) if request.called else {}
+            check("解除绑定后新建不继承旧编号、旧去重或停服", created == 0 and sent.get("directory_name") == "fresh"
+                  and not sent.get("project_id") and not state.called and not stop.called)
+            request.reset_mock()
+            probe.return_value = {}
+            check("名称检查失败不会误覆盖", deploy("--project-name", "fresh", "--create") != 0 and not request.called)
+        (site / "data").mkdir()
+        (site / "data/secret_key").write_text("fixture", encoding="utf-8")
+        (site / "user.sqlite").write_text("fixture", encoding="utf-8")
+        args = vd.build_parser().parse_args(["deploy", "--dir", folder, "--no-screenshot"])
+        filtered, _, _ = vd.collect_publish_package(site, args, {"dynamic_data_paths": ["js"]})
+        check("过滤数据库、用户目录和声明数据", set(dict(filtered)) == {"index.html"})
+        (site / "app.py").write_text("test", encoding="utf-8")
+        files, omitted = vd.collect_files(site)
+        check("后端项目保留 Python 依赖", not vd.static_page_package(files)
+              and "tools/_recent.py" in dict(files))
+
+    stamp_files = [(n, stamp_dir / n) for n in ("index.html", "style.css", "app.js", "assets/t.css")]
+    stamped = [c for r, _, c in vd.stamp_asset_versions(stamp_files) if r == "index.html"][0].decode("utf-8")
+    (stamp_dir / "assets" / "t.css").write_text("b{} /* 改了一行 */", encoding="utf-8")
+    stamped_changed = [c for r, _, c in vd.stamp_asset_versions(stamp_files) if r == "index.html"][0].decode("utf-8")
+    check(
+        "按内容给样式脚本加版本号（绕过 CDN 7 天缓存）",
+        "assets/t.css?v=" in stamped
+        and "./app.js?v=" in stamped
+        and "style.css?v=keep" in stamped
+        and "./logo.png" in stamped
+        and stamped != stamped_changed,
+    )
+
     workdir = Path(tempfile.mkdtemp(prefix="webcraft-selftest-"))
     (workdir / "index.html").write_text(
         "<!doctype html><html><head><meta charset='utf-8'>"

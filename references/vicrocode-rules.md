@@ -238,6 +238,27 @@ If the app charges VicroCode coins for an in-project action:
 7. For Python-backed apps rendered through `/api/python-proxy/{projectId}/`, verify the VicroCode charge API accepts the request origin. If charge endpoints only accept the project run page, dispatch the charge request from the accessible `/p/{projectId}` parent/top window context or an officially supported charge bridge.
 8. Do not treat a proxy-origin charge rejection such as "invalid request source" as an AI generation failure. The generated result and the charging settlement are separate states.
 
+## 12. Beginner-Friendly User Copy (2026-12-18 mandatory)
+
+Every visible string in a VicroCode app — headings, buttons, loading, empty, disabled, error and toast text — must be understandable to a non-technical customer:
+
+1. Never display localhost / `127.0.0.1`, local ports (`8811`, `8812`), full URLs, API paths, HTTP status codes (`404` / `500` / `502`), exception class names, stack traces, Python module names, environment variable names or raw JSON parser errors in the UI.
+2. State what happened and what the user can do next, in plain Chinese (or the app language). Example:
+   - Bad: `授权服务未连接（http://127.0.0.1:8812）：暂时不能开始新的转换，已有任务、教程预览与下载仍然可用。`
+   - Good: `暂时连不上授权服务，请检查网络后点重试；已有任务、教程预览和下载仍然可用。`
+3. Map common failures: network/timeout → 「网络有点慢，请稍后重试」; expired/disabled/unauthorized → 「授权已到期/已停用/未授权，请联系管理员」; server error → 「服务暂时开小差了，请稍后再试」; verification unavailable → 「暂时无法校验授权，请稍后重试」.
+4. Keep technical details inside `console.error` / server logs only; never render raw `error.message`, response bodies or stack traces.
+
+## 13. Visible VicroCode Username (2026-12-18 mandatory when app uses VicroCode login)
+
+When the requirement says customers log in with their VicroCode username or the app should greet/identify the current VicroCode user:
+
+1. Call same-origin `POST /api/charge/verify-user` with credentials/cookies (`fetch('/api/charge/verify-user', { method: 'POST', credentials: 'include' })`), response `{ success: true, data: { is_logged_in, username, nickname } }`.
+2. Render the returned user in a visible place (top-right header / welcome pill), e.g. avatar initial + `心易，您好！` or `你好，<nickname || username>`.
+3. Do not use the username only internally; never hardcode or fake a name; never ask for a VicroCode password inside the app.
+4. If not logged in (or local deployment has no platform session), show a friendly 「请先登录 VicroCode 账号」/「本地模式」 state and fall back to the app's own local account when needed.
+5. Read `management-backend.md` §2.5 for the full contract.
+
 ## 10. Debugging Order
 
 When a VicroCode app breaks after upload:

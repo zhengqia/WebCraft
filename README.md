@@ -1,3 +1,13 @@
+WebCraft v135（1.3.5）预检、指定文件和实际上传共用最终清单，自动排除静态站开发目录中的辅助 Python 脚本，保留声明的后端入口。已绑定项目只能更新原地址，确认删除云端项目后才能新建。过滤本地数据、密钥与运行文件，上传与部署分开报告。
+
+WebCraft v132（正式版 1.3.2）上传时按文件内容给 CSS/JS 引用自动加版本号：改名后的静态资源一发布就绕过 CDN 七天缓存，不再出现「已上传但云端还是旧界面」。同时忽略隐藏的临时探针及测试截图，避免静态网站被误识别为 Python 应用；上传回执仅表示平台已接收文件，不代表页面已可用。
+
+WebCraft 1.3.2 adds content-hashed version query strings to CSS/JS references at upload time, so re-publishing bypasses the seven-day CDN cache instead of showing a stale page.
+
+WebCraft 1.3.0 excludes hidden diagnostic scripts and test screenshots during upload so static sites are not mistaken for Python apps. Upload acceptance does not confirm runtime availability.
+
+WebCraft v129（正式版 1.2.9）修复上传流程的两个真实事故：部署脚本自动忽略 `.vco-home/`、`pip/cache` 与 `.tmp_*` / `_tmp_*` 等临时探针文件（不再需要人工 `--only` 排除）；上传时会自动补全 `index.html` 相对引用但漏传的本地资源（如 `assets/vco-theme.css`）并提示缺失文件；上传成功后直接结束发布任务，不再反复读文件 / 探测线上页面。
+
 <img width="1152" height="360" alt="logo" src="https://github.com/user-attachments/assets/fc5b63ef-7fff-403f-a980-0a7839ba2fde" />
 
 ## SKILL简介
@@ -45,11 +55,18 @@ WebCraft v117（正式版 1.1.7）精简技能包内容：压缩包里只保留�
 
 WebCraft v118（正式版 1.1.8）让技能包里的自检脚本在缺少仓库文件时也能正常跑：安装后的包只有技能本体，`scripts/selftest.py` 会自动跳过版本一致性检查（改为读取 `SKILL.md` 里的版本号），不再因为找不到 `VERSION`、`marketplace.json`、`README.md` 而报错。
 
-WebCraft v121（正式版 1.2.1）补上**支持 OrianX 本地部署**的完整引导：上传前确认「支持 OrianX 本地部署」与「可下载源码」两个开关都打开；客户在项目页拿到提示词后由桌面端 `deploy_project_locally` 下载源码、解压、装依赖并启动；作者以后用 `sync --id <项目号>` 升级上传，客户的应用地址栏前会自动出现绿色「有新版本」按钮，点一下就能把新源码覆盖到本地（保留 `runtime/`、`.venv/`、`node_modules/` 和用户数据，补装新增依赖并重启后端）。发布过独立应用的客户同样能升级。规则见 `SKILL.md` 的「OrianX Local Deployment」与 `references/agent-deploy.md` 第 13 节。
+WebCraft v124（正式版 1.2.4）补上「客户身份」的既有能力：项目页可直接 `POST /api/charge/verify-user`（同源、带 Cookie）拿到 `is_logged_in / username / nickname`，做管理后台时不用再让用户选「怎么识别客户」；只有本地部署没有平台登录态时才退回后台自己的账号。规则见 `references/management-backend.md` 与 `references/platform-capability-map.md`。
+
+WebCraft v123（正式版 1.2.3）补上**关联项目与统一管理后台**的做法：用户一次关联多个已有项目、要一个统一后台时，先读项目、再**一次只问一个问题**确认管什么 / 谁登录 / 怎么登录 / 限不限时长 / 收不收费 / 哪些逻辑要脱敏，给出方案并等用户确认后再开发；需要保护的核心逻辑用 `vicrocode_publish_asset.py tool` 做成平台 API 工具。规则见 `references/management-backend.md`。
+
+WebCraft v122（正式版 1.2.2）把上传截图和版本号规则收紧：首次发布最多 3 张（桌面 + 手机），后续只有界面明显变化才换图，常规修复用 `--no-screenshot` 复用旧图；版本号不再手传 `--version`，由平台自动递增，每次上传带一行 `--version-note` 说明改了什么。
+
+WebCraft v121（正式版 1.2.1）补上**支持 OrianX 本地部署**的完整引导：上传前确认「支持 OrianX 本地部署」与「可下载源码」两个开关都打开；客户在项目页拿到提示词后由桌面端 `deploy_project_locally` 下载源码、解压、装依赖并启动；作者以后用 `sync --id <项目号>` 升级上传，客户的应用地址栏前会自动出现绿色「有新版本」按钮，点一下就能把最新源码覆盖到本地（保留 `runtime/`、`.venv/`、`node_modules/` 和用户数据，补装新增依赖并重启后端）。发布过独立应用的客户同样能升级。规则见 `SKILL.md` 的「OrianX Local Deployment」与 `references/agent-deploy.md` 第 13 节。
 
 WebCraft v120（正式版 1.2.0）把 Python 版本从「固定默认」改成「先分析再选」：接活后先读需求、依赖清单（`requirements.txt` / `pyproject.toml`）与代码 import，再从 `3.9` / `3.10` / `3.11` / `3.12` 里选一个并说明理由；用户已经指定版本就照用户的，用户没有任何环境要求时不再为了兼容而降功能，而是直接把选定版本装上（桌面端「设置 → 运行环境」或 `winget install -e --id Python.Python.3.x`）。版本会写进项目并在客户侧沿用同一版本，不再静默回退到系统 Python。规则见 `SKILL.md` 第 7 步与 `references/version-and-site-selection.md`。
 
 WebCraft v119（正式版 1.1.9）新增**上传 SKILL 包**与**上传 API 工具**两项能力：`scripts/vicrocode_publish_asset.py` 用同一个智能部署令牌（`vco-wc-`）把做好的 SKILL 目录 / ZIP 传成草稿，或把项目里值得保护的核心逻辑发布成平台托管的 API 工具（`handler(payload, context)`）；配合密钥托管，交付出去的源码里只留调用代码，算法和上游密钥都留在平台侧。规范与命令见 `references/upload-skill-and-api-tool.md`。
+
 
 
 

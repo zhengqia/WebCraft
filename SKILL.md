@@ -1,6 +1,6 @@
 ---
 name: webcraft
-version: 1.2.1
+version: 1.3.5
 display_name: WebCraft 网站构建
 display_name_en: WebCraft
 description: Build, repair, secure, and package VicroCode-ready website apps and hosted Python API tools with correct runtime routing, storage, iframe behavior, monetization, AI/API integration, Credential Vault proxying, endpoint handler and schema contracts, restricted dependencies, testing, review, upload, and publishing. Use when an agent must create or adapt a VicroCode/WebCraft HTML/JS/React/Vite/Flask/Python/SQLite app, develop an API endpoint under API Endpoint Hosting, replace hard-coded API keys with hosted identifiers, prepare clone-ready source, or repair VicroCode project checks.
@@ -10,6 +10,8 @@ description_en: Build, repair, secure, and package VicroCode-ready website apps 
 
 # WebCraft
 
+> **开发 AI 必读**：动手写代码 / 改文件 / 跑命令前，必须先通过 `use_skill('webcraft')` 加载本技能（桌面端工具层会拦住未读就写文件 / 跑命令的行为），并按最新规范执行。
+
 Build VicroCode-aligned website applications without treating the SDK as the default architecture.
 
 ## Start Here
@@ -18,7 +20,7 @@ Before doing any implementation work:
 
 1. Read [references/version-and-site-selection.md](references/version-and-site-selection.md).
 2. Read [references/vicrocode-rules.md](references/vicrocode-rules.md).
-3. If the task needs AI or model capability, also read [references/ai-model-integration.md](references/ai-model-integration.md).
+3. If the task needs AI or model capability, also read [references/ai-model-integration.md](references/ai-model-integration.md) and use the built-in **modelhub** skill for model selection / call code. When the OrianX desktop user is already logged in, use modelhub's desktop path (`POST /api/charge/verify-user` + the session) instead of asking for a third-party key; never print the key.
 4. If the task needs pricing, monetization, or upload/publish guidance, also read [references/pricing-and-publish.md](references/pricing-and-publish.md).
 5. If the app calls any authenticated API, uses Credential Vault, or must support cloning, read [references/credential-proxy-and-cloning.md](references/credential-proxy-and-cloning.md).
 6. If the task targets API Endpoint Hosting, read [references/api-endpoint-development.md](references/api-endpoint-development.md) and use its separate handler/workspace contract instead of website runtime conventions.
@@ -31,7 +33,9 @@ Before doing any implementation work:
     - when you modify or repair an existing project, upload the result yourself at the end of the change (default command: `sync`) — do not wait for the user to ask again;
     - when the user gives a project ID (e.g. "升级应用 1234"), pass `--id 1234`; when the user names the project instead, pass `--project-name <project directory name>` (e.g. `--project-name my-tool`). Both only update that app — the script verifies the name against the platform and refuses to create a duplicate when it does not match;
     - record every develop / modify action in the project directory (`log`, or automatically through `sync` / `deploy`);
-    - never ask the user to type the project name, description, TDK, tags or screenshots — **generate them yourself before uploading**: read the page and write the copy, capture desktop + mobile screenshots yourself, then pass them in through `vicrocode.project.json` and `--screenshots a.png,b.png`. The script only reports what is still missing; do not lean on its `--auto-metadata` / `--auto-screenshot` fallbacks unless you truly cannot generate the content;
+    - never ask the user to type the project name, description, TDK, tags or screenshots — **generate them yourself before uploading**: read the page and write the copy; pass **at most 3 screenshots** (`vicrocode.project.json` / `--screenshots a.png,b.png`) and only when they are worth uploading (see the screenshot rule below). The script only reports what is still missing; do not lean on its `--auto-metadata` / `--auto-screenshot` fallbacks unless you truly cannot generate the content;
+    - **screenshot rule (2026-12-02)**: a first publish may include at most 3 images (usually desktop + mobile). For a later modification, look at what actually changed: if the visible UI did not change much (bug fix, copy tweak, backend logic, data/SEO only), **do not upload any screenshot** (`--no-screenshot`) — reusing the existing ones is correct. Only when the UI changed noticeably (layout, new major section/page, obvious visual redesign) replace them, again with at most 3 fresh images. The platform keeps the old ones when you upload nothing, and replaces them when you upload a new set;
+    - **version rule (2026-12-02)**: let the platform increment the version automatically (do not pass `--version` unless the user asks for a specific number). Always pass a one-line `--version-note "<what changed in this version>"`, e.g. `--version-note "新增睡眠建议与 10 行速查表"`; it shows up in 版本管理 on the edit page;
     - publish status: a new project is saved as a draft by default, and updating an existing project keeps its current status. Say so when you report the result, and only pass `--publish-status approved` (public area / marketplace) or `private` when the user asks to publish;
     - the public area and the 鬼斧神工 marketplace are **administrator-reviewed**: submitting only enters the review queue (`review_status=pending`), so report "已提交公域 / 鬼斧神工上架审核，管理员审核通过后其他用户才能看到，请等待审核结果" and never present it as an upload failure. Waiting is the normal path — do not re-upload or change code while the review is pending.
 12. Read [references/platform-capability-map.md](references/platform-capability-map.md) whenever the user asks whether the platform can do something, or when the task needs a secret, an AI model, a searchable knowledge base, a database, a reusable API, or a published skill. Prefer platform-hosted capabilities over self-hosting or buying third-party infrastructure, and guide the user to create the resource in the platform UI.
@@ -40,10 +44,25 @@ Before doing any implementation work:
     - `python scripts/vicrocode_publish_asset.py skill --dir ./my-skill` uploads / updates a SKILL archive with the same 智能部署 token (no browser login); it lands as a draft, so report "已上传为草稿，需在工作区测试通过后提交审核";
     - `python scripts/vicrocode_publish_asset.py tool --dir ./my-api-tool --visibility private` creates / updates a HostedEndpoint (`handler(payload, context)`), so core logic and upstream keys stay on the platform instead of shipping inside the front-end source;
     - when the user sells their app, default to this split: core logic → API tool, real keys → Credential Vault, project → calls `/api/v1/tools/<slug>/invoke/` with a `vco_api_` token. Never use the `vco-wc-` deploy token as a call token, and never print the token.
-15. If the customer should run the app on their own computer (OrianX desktop / VicroCode local deployment), also read the "OrianX Local Deployment" section below and [references/agent-deploy.md](references/agent-deploy.md) §13:
+15. When the user links several existing projects and wants a unified admin backend, or wants core logic hidden behind a hosted API tool, read [references/management-backend.md](references/management-backend.md) before writing code:
+    - read each linked project first, then ask **one question at a time** (what to manage, who logs in, how customers log in, time limits, payment, which logic to protect);
+    - do not default to "free / no limit / own accounts" — those answers change the whole backend;
+    - give a short plan and wait for confirmation before creating the development task; the backend may also need changes inside the linked projects.
+    - when the requirement says **customers log in with their VicroCode username / show the current VicroCode user**:
+      * call same-origin `POST /api/charge/verify-user` (`credentials: 'include'` / same-origin cookie; no extra domain) and read `{ success, data: { is_logged_in, username, nickname } }`;
+      * the app **must visibly display the logged-in username** somewhere users can see it — e.g. a top-right / header greeting like 「心易，您好！」 or 「你好，<用户名>」 (use `nickname || username`), with an avatar/initial if available;
+      * never only use the username internally without showing it; never fake/prefill a name; never ask the user to type their VicroCode password; if `is_logged_in` is false (or a local deployment has no platform session), show a friendly 「请先登录 VicroCode 账号」 / 「本地模式」 state and fall back to the app's own local account when required;
+      * read `references/management-backend.md` §2.5 for the full identity contract.
+16. **User-facing copy must be understandable to non-technical users (mandatory for every screen, state and error):**
+    - NEVER show raw technical details to end users: no `127.0.0.1` / `localhost`, local ports (`8811`, `8812`), full URLs/API paths, HTTP status codes (`404`, `500`, `502`), exception names/stack traces, environment variable names, Python module names, JSON parsing errors or server console messages in visible UI text;
+    - Write what happened and what the user can do next, in plain Chinese (or the app's UI language). Example: instead of 「授权服务未连接（http://127.0.0.1:8812）：暂时不能开始新的转换…」 write 「暂时连不上授权服务，请检查网络后点重试；已有任务、教程预览和下载仍然可用。」;
+    - Map common failures to friendly messages: network/timeout → 「网络有点慢，请稍后重试」; permission/expired → 「授权已到期/未授权，请联系管理员续期」; server error → 「服务暂时开小差了，请稍后再试」; empty/loading/disabled states must also explain what is happening and the next step;
+    - Log technical details to `console` only; do not render raw `error.message` if it may contain URLs, ports, tracebacks or English exception text.
+17. If the customer should run the app on their own computer (OrianX desktop / VicroCode local deployment), also read the "OrianX Local Deployment" section below and [references/agent-deploy.md](references/agent-deploy.md) §13:
     - make sure the project has 「支持 OrianX 本地部署」 **and** 「可下载源码」 enabled, otherwise the project page has no 「部署到本地」 entry;
     - upgrades are normal uploads: change the code, then `sync --id <project id>`; the platform repacks the source, and installed clients automatically see a green 「有新版本」 button;
     - never tell the customer to download and unzip again by hand while an upgrade is available.
+18. Before writing any UI code, apply the **beginner-friendly copy checklist** and **visible VicroCode username greeting** rules above even if the user did not mention them; they are product-wide rules, not optional enhancements.
 
 ## Idea Discovery
 
@@ -205,7 +224,7 @@ When building or repairing a public tool:
 - Never wait for the user to ask for the upload. When you develop or modify a project, finish the pass by running `scripts/vicrocode_deploy.py sync` (or `deploy`) yourself.
 - For projects that will be installed locally through OrianX, confirm 「支持 OrianX 本地部署」 and 「可下载源码」 are enabled before saying the project is ready, and keep customer data out of the source tree — an upgrade only preserves `runtime/`, `.venv/`, `node_modules/` and user data.
 - Never create a duplicate project when the user wants to upgrade an existing app: use `--id <project id>` or the `.vicrocode/deploy.json` record, and ask for the ID while it is still unknown.
-- All user-facing prompts, confirmations, warnings, loading states, and errors must be presented through webpage overlay UI instead of native browser dialogs.
+- **NEVER call `window.alert()`, `window.confirm()`, or `window.prompt()` in any app you build or modify.** The desktop shell renders them as a separate native dialog window (purple title bar) that looks nothing like the app — the user explicitly rejects this. Build an in-page overlay (HTML/CSS modal or inline banner inside the page) for every prompt, confirmation, warning, loading state, error, and destructive action instead. If you find existing native `alert/confirm/prompt` calls in a project, replace them with webpage overlays as part of the same change.
 - Destructive or sensitive operations must not execute until the user confirms through a webpage overlay.
 - Treat `/api/python-proxy/{projectId}/` as the real runtime entry for Python-backed projects.
 - Keep platform project database management routes such as `/api/python/database/{projectId}/...` on the same project storage root for upload, confirm, backup, restore, and list operations.
@@ -284,7 +303,7 @@ agent-deploy path instead of sending them to the browser upload page. Read
 
 1. Run `python scripts/vicrocode_deploy.py preflight --dir <project>` to detect project type, entry files, dynamic data declarations, sensitive files, and size problems. Fix every issue it reports.
 2. If no token is configured yet, the script tells the user exactly where to create one (a "智能部署" token, prefix `vco-wc-`). Ask for it once, then run `deploy --token vco-wc-...`; the script stores it in `.vicrocode/deploy.json`.
-3. Before uploading, generate the metadata and screenshots yourself — read the page, write the project name / description / TDK / tags (into `vicrocode.project.json` or via `--title` / `--description` / `--tags`), and capture desktop + mobile screenshots. Then run `python scripts/vicrocode_deploy.py sync --dir <project> --summary "<what changed>" --files <changed files> --screenshots a.png,b.png`; `deploy` uploads only, `sync` also records the change locally. The script checks the metadata / screenshots and prints the run URL. Later runs are fully automatic (the token, project id and directory name are read from the record file).
+3. Before uploading, generate the metadata yourself — read the page, write the project name / description / TDK / tags (into `vicrocode.project.json` or via `--title` / `--description` / `--tags`). Then run `python scripts/vicrocode_deploy.py sync --dir <project> --summary "<what changed>" --files <changed files> --version-note "<one-line version note>"`; add `--screenshots a.png,b.png` **only** for a first publish (max 3) or a noticeable UI change, and `--no-screenshot` for ordinary fixes. Do not pass `--version`: the platform increments the patch number automatically (1.0.0 → 1.0.1 → …). `deploy` uploads only, `sync` also records the change locally. The script checks the metadata / screenshots and prints the run URL. Later runs are fully automatic (the token, project id and directory name are read from the record file).
    **Also write 3 FAQ pairs** (`faq` in `vicrocode.project.json`, each `{"question": "...", "answer": "..."}`) that a real user would ask before using the tool — typically: is it free, do I need to install or sign up, does it work on a phone. Answer only from what the app actually does; never invent prices, limits, or features. These become the visible FAQ block plus `FAQPage` structured data on the project page, which is how AI answer engines quote the tool. If you leave them out, the platform generates generic answers from the project's own fields.
 4. Upgrade instead of re-create: keep updating the app the record file points at, or pass `--id <project id>` when the user names a project / asks to upgrade an app. With `--id` the upload is strictly an update — a new project is never created. When neither a record nor an ID exists, ask the user whether to create a new project or upgrade an existing one before uploading.
 5. Leave a project-local record of the work: `sync`, `deploy`, `run`, `stop` and `metadata` append to `.vicrocode/dev-log.md` (+ `dev-log.jsonl`); write a manual entry with `python scripts/vicrocode_deploy.py log --dir <project> --summary "..." --files a,b`. The dev log is local-only — never upload, commit, or deliver it.
@@ -345,7 +364,9 @@ Every later upload is a normal upgrade:
 python scripts/vicrocode_deploy.py sync --dir . --id <project id> --summary "..." --files a,b
 ```
 
-The platform repacks the source package, so the project's release version changes. Installed clients
+The platform repacks the source package, so the project's release version changes. The platform also
+increments the project version number on every file update (1.0.0 → 1.0.1 → …) and records the note you
+passed with `--version-note`; the edit page's 版本管理 shows it within seconds. Installed clients
 compare that version automatically and show a green 「有新版本」 button in front of the address bar;
 clicking it downloads the new source over the old files, keeps `runtime/`, `.venv/`, `node_modules/`
 and user data, re-installs new Python dependencies, and restarts the backend.

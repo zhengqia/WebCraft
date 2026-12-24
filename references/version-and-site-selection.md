@@ -9,10 +9,10 @@ This skill is expected to keep evolving.
 Current local skill version:
 
 ```text
-v121
+v135
 ```
 
-The same release in SemVer form is `1.2.1`; report that form when a platform asks for a
+The same release in SemVer form is `1.3.5`; report that form when a platform asks for a
 version number.
 
 Remote package example:

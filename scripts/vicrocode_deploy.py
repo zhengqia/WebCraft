@@ -130,6 +130,7 @@ IGNORED_DIR_PARTS = {
     ".vicrocode", ".git", ".hg", ".svn", ".idea", ".vscode", "node_modules",
     "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache", ".ruff_cache",
     ".next", ".nuxt", "runtime", "sourdown", "logs", "log",
+    ".vco-home", ".vco-tmp", ".cache", ".pytest_cache", ".nox", ".shots",
 }
 IGNORED_FILE_NAMES = {
     ".ds_store", "thumbs.db", "desktop.ini", ".npmrc", ".pypirc", ".netrc",
@@ -137,6 +138,20 @@ IGNORED_FILE_NAMES = {
 IGNORED_FILE_SUFFIXES = (".pyc", ".pyo", ".pyd", ".log")
 SECRET_FILE_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".keystore", ".jks")
 SECRET_FILE_PREFIXES = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+
+
+def is_temp_probe_name(name: str) -> bool:
+    """本机命令 / 智能体留下的临时脚本与冒烟文件（2026-12-19：不再让用户手写 --only 排除）。"""
+    lower = str(name or "").lower()
+    return (
+        lower.startswith((".tmp_", ".probe_", ".probe-", ".verify_", ".check_", ".diag_", ".dump_"))
+        or (lower.startswith((".chk-", ".now-", ".shot_")) and lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".py")))
+        or lower.startswith("_tmp_")
+        or lower.startswith(".smoke-")
+        or lower.startswith("_probe")
+        or lower.startswith("probe_")
+        or lower.startswith(".vco-")
+    )
 
 # 公域 / 鬼斧神工属于"提交上架审核"，不是即时生效；必须让智能体知道这是正常等待。
 REVIEW_SUBMITTED_NOTICE = (
@@ -200,6 +215,12 @@ def is_ignored(relative: str) -> bool:
     if parts[-1] in IGNORED_DIR_PARTS:
         return True
     name = parts[-1]
+    if is_temp_probe_name(name):
+        return True
+    # pip 本地缓存（pip/cache、pip/http-v2 等）是运行期产物，不是项目内容
+    normalized = "/".join(parts)
+    if re.search(r"(^|/)pip(3)?/(cache|http|http-v\d+|wheels?)(/|$)", normalized):
+        return True
     if name in IGNORED_FILE_NAMES:
         return True
     if name == ".env" or name.startswith(".env."):
@@ -849,7 +870,80 @@ def declared_runtime_data(manifest: dict) -> list[str]:
 # file scan
 # ---------------------------------------------------------------------------
 
-def collect_files(project_dir: Path, explicit: list[str] | None = None) -> tuple[list[tuple[str, Path]], list[str]]:
+def referenced_local_assets(project_dir: Path) -> list[str]:
+    """页面里通过相对路径引用的本地资源（src/href），用于检查有没有漏传。"""
+    found: list[str] = []
+    for html in sorted(project_dir.glob("*.html")) + sorted(project_dir.glob("*.htm")):
+        try:
+            text = html.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for raw in re.findall(r"""(?:src|href)\s*=\s*["']([^"']+)["']""", text, re.IGNORECASE):
+            value = str(raw or "").strip()
+            if not value or value.startswith(("#", "data:", "mailto:", "javascript:", "//")):
+                continue
+            if re.match(r"^[a-z][a-z0-9+.-]*:", value, re.IGNORECASE):
+                continue  # 外部 http(s) / 协议链接
+            rel = normalize_rel_path(value.split("#", 1)[0].split("?", 1)[0])
+            if rel and rel not in found:
+                found.append(rel)
+    return found
+
+
+def ensure_referenced_assets(
+    project_dir: Path,
+    files: list[tuple[str, Path]],
+    explicit: list[str] | None = None,
+) -> tuple[list[tuple[str, Path]], list[str]]:
+    """自动补全页面相对引用但漏传的本地文件（2026-12-19）。
+
+    用户实测：AI 用 --only 手写文件清单时漏了 assets/vco-theme.css，
+    线上页面样式丢失、又反复排查几十步。这里在收集完成后自动把漏掉的本地引用补进来，
+    同时列出不存在但被页面引用的文件提醒。
+    """
+    missing: list[str] = []
+    existing = {relative for relative, _ in files}
+    for rel in referenced_local_assets(project_dir):
+        if rel in existing:
+            continue
+        target = project_dir / rel
+        if not target.is_file():
+            # 只在明确是本地静态页的常规资源时提醒；路由 / 动态相对 URL 忽略
+            if re.search(r"\.(css|js|mjs|svg|png|jpe?g|gif|webp|ico|webmanifest|json|woff2?|ttf|mp4|webm)$", rel, re.IGNORECASE):
+                missing.append(rel)
+            continue
+        if is_ignored(rel):
+            continue
+        files.append((rel, target))
+        explicit and explicit.append(rel)
+    files.sort(key=lambda item: item[0])
+    return files, missing
+
+
+def static_page_package(files: list[tuple[str, Path]]) -> bool:
+    names = {name.lower() for name, _ in files}
+    return "index.html" in names and not any(name.endswith(".py") for name in names)
+
+
+def filter_static_helpers(files, skipped, manifest=None):
+    """Only omit development Python from an index-only site. Never strip a backend."""
+    scripts = [name for name, _ in files if name.lower().endswith(".py")]
+    if not scripts or not any(name.lower() == "index.html" for name, _ in files):
+        return files, skipped
+    python = (manifest or {}).get("python")
+    if isinstance(python, dict) and (python.get("entry_file") or python.get("auto_deploy")):
+        return files, skipped
+    if any(Path(name).name.lower() in {"app.py", "main.py", "run.py", "server.py", "wsgi.py",
+                                      "asgi.py", "manage.py", "index.py"} for name in scripts):
+        return files, skipped
+    if not all(name.lower().startswith(("tools/", "tests/", "scripts/", "_vco_tools/")) for name in scripts):
+        return files, skipped
+    if any(Path(name).name.lower() in ("requirements.txt", "pyproject.toml") for name, _ in files):
+        return files, skipped
+    return [(name, path) for name, path in files if name not in scripts], skipped + scripts
+
+
+def collect_files(project_dir: Path, explicit: list[str] | None = None, manifest=None) -> tuple[list[tuple[str, Path]], list[str]]:
     """Return (files, skipped) where files is [(relative, absolute)]."""
     files: list[tuple[str, Path]] = []
     skipped: list[str] = []
@@ -864,7 +958,7 @@ def collect_files(project_dir: Path, explicit: list[str] | None = None) -> tuple
                 files.append((relative, absolute))
             else:
                 skipped.append(f"{raw} (不存在)")
-        return sorted(files, key=lambda item: item[0]), skipped
+        return filter_static_helpers(sorted(files, key=lambda item: item[0]), skipped, manifest)
 
     for current, dirs, names in os.walk(project_dir):
         dirs[:] = [name for name in dirs if name.lower() not in IGNORED_DIR_PARTS]
@@ -878,7 +972,30 @@ def collect_files(project_dir: Path, explicit: list[str] | None = None) -> tuple
                 skipped.append(relative)
                 continue
             files.append((relative, absolute))
-    return sorted(files, key=lambda item: item[0]), skipped
+    return filter_static_helpers(sorted(files, key=lambda item: item[0]), skipped, manifest)
+
+
+def collect_publish_package(project_dir, args, manifest):
+    """预检和实际上传共用最终文件清单，避免 --only 或页面补资源重新带入辅助脚本。"""
+    files, skipped = collect_files(project_dir, args.only, manifest)
+    files = _drop_manifest_file(files, args, project_dir)
+    files, missing = ensure_referenced_assets(project_dir, files, args.only)
+    files, skipped = filter_static_helpers(files, skipped, manifest)
+    declared = [p.casefold().rstrip('/') for p in declared_runtime_data(manifest or {})]
+    safe = []
+    for name, path in files:
+        key = name.casefold()
+        if (is_ignored(name) or not path.resolve().is_relative_to(project_dir.resolve()) or path.is_symlink()
+                or key.split('/')[0] in ('data', 'user_data', 'userdata', 'uploads', 'backups', 'sessions')
+                or re.search(r'\.(db|sqlite3?|db3)(-wal|-shm|-journal)?$|(?:^|/)(admin-init\.txt|secret_key|ledger_token|license_api\.json|credentials\.json)$', key)
+                or any(key == p or key.startswith(p + '/') for p in declared)):
+            skipped.append(name)
+            continue
+        if path.suffix.lower() in ('.js', '.ts', '.py', '.json', '.toml', '.yaml', '.yml', '.html', '.ini', '.env', '.md'):
+            if re.search(rb'(?:vco-wc-|sk-(?:proj-)?)[a-zA-Z0-9_-]{24,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', path.read_bytes()):
+                raise ValueError(f'检测到可能的明文密钥，已停止上传，请先移除：{name}')
+        safe.append((name, path))
+    return safe, skipped, missing
 
 
 def package_hash(files: list[tuple[str, Path]]) -> str:
@@ -897,6 +1014,53 @@ def package_hash(files: list[tuple[str, Path]]) -> str:
             digest.update(b"<unreadable>")
         digest.update(b"\n")
     return f"sha256:{digest.hexdigest()}"
+
+
+def stamp_asset_versions(files: list[tuple[str, Path]]) -> list[tuple[str, Path, bytes | None]]:
+    """按文件内容给 HTML 里的本地 css/js 引用加版本号（上传时的字节，不写回本地）。
+
+    线上 /p/ 的静态资源经 302 跳到 data.vicoco.cn（CDN 缓存 7 天），文件名又不变，
+    所以重新发布后浏览器仍拿旧 style.css —— 用户看到「传了但没生效」。
+    这里把引用改写成 ?v=<内容摘要前 10 位>：内容没变地址不变（继续命中缓存），
+    内容一变地址立刻变（绕过 7 天缓存）。"""
+    digest_of: dict[str, str] = {}
+    for relative, absolute in files:
+        if not relative.lower().endswith((".css", ".js")):
+            continue
+        try:
+            digest_of[relative] = hashlib.sha256(absolute.read_bytes()).hexdigest()[:10]
+        except OSError:
+            continue
+    result: list[tuple[str, Path, bytes | None]] = []
+    for relative, absolute in files:
+        content: bytes | None = None
+        if digest_of and relative.lower().endswith((".html", ".htm")):
+            try:
+                raw = absolute.read_bytes()
+                text = raw.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                raw, text = b"", ""
+            if text:
+
+                def _version(match: re.Match) -> str:
+                    head, attr, quote, path = match.group(1), match.group(2), match.group(3), match.group(4)
+                    rel = normalize_rel_path(path.split("?", 1)[0].split("#", 1)[0])
+                    stamp = digest_of.get(rel)
+                    if not stamp or re.search(r"[?&]v=", path):
+                        return match.group(0)
+                    sep = "&" if "?" in path else "?"
+                    return f"{head}{attr}={quote}{path}{sep}v={stamp}{quote}"
+
+                updated = re.sub(
+                    r"""(<(?:link|script)\b[^>]*?)((?:href|src))=(['"])([^'"]+)\3""",
+                    _version,
+                    text,
+                    flags=re.IGNORECASE,
+                )
+                if updated != text:
+                    content = updated.encode("utf-8")
+        result.append((relative, absolute, content))
+    return result
 
 
 def check_sizes(files: list[tuple[str, Path]]) -> list[str]:
@@ -1048,6 +1212,8 @@ def build_manifest(args, project_dir: Path, record: dict) -> dict:
         ("publish_status", "publish_status"),
         ("directory_name", "directory_name"),
         ("pageindex", "pageindex"),
+        ("version", "version"),
+        ("version_note", "version_note"),
     ):
         value = str(getattr(args, attr, "") or "").strip()
         if value:
@@ -1124,17 +1290,24 @@ def command_preflight(args) -> int:
             if not manifest.get(key):
                 manifest[key] = value
         missing_metadata = _missing_agent_metadata(manifest)
-    files, skipped = collect_files(project_dir, args.only)
-    files = _drop_manifest_file(files, args, project_dir)
+    files, skipped, missing_assets = collect_publish_package(project_dir, args, manifest)
+    local_kind = "static" if static_page_package(files) else "python" if any(n.lower().endswith(".py") for n, _ in files) else "unknown"
+    if not args.json:
+        info(f"[本地预检] 类型：{local_kind}；文件数：{len(files)}")
+    if not args.json and local_kind == "static" and record.get("project_kind") == "python":
+        info("[类型冲突] 旧记录是 Python，本地包是静态站。先核对 status，不要通过重构或补 app.py 改变项目。")
     problems = check_sizes(files)
     cached_shots = _reusable_screenshots(project_dir / RECORD_DIR / SCREENSHOT_DIR, project_dir)
     browser_path = find_browser(str(getattr(args, "browser", "") or ""))
+    if missing_assets:
+        info("[提示] 页面引用了但本地不存在的文件（线上会 404，请确认）：" + "、".join(missing_assets))
 
     if args.dry_run or not token:
         payload = {
             "status": "ok",
             "data": {
                 "dry_run": True,
+                "project_kind": local_kind,
                 "file_count": len(files),
                 "files": [relative for relative, _ in files][:200],
                 "skipped": skipped,
@@ -1376,6 +1549,15 @@ def command_deploy(args) -> int:
     manifest = build_manifest(args, project_dir, record)
     explicit_id = parse_project_id(getattr(args, "project_id", ""))
     project_name = str(getattr(args, "project_name", "") or "").strip()
+    if record.get('project_id'):
+        bound = int(record['project_id'])
+        if (getattr(args, 'create', False) or int(manifest.get('project_id') or 0) != bound
+                or (project_name and project_name != record.get('directory_name'))):
+            return die('本地项目已绑定云端地址，必须先从云端删除才能发布到新地址。')
+        if record.get('directory_name'):
+            manifest['directory_name'] = record['directory_name']
+    if getattr(args, "create", False) and (not project_name or explicit_id):
+        return die("--create 需指定新的 --project-name，不能同时指定 --id")
     if explicit_id:
         info(f"[升级模式] 目标项目 #{explicit_id}：只更新文件，不会新建项目。")
 
@@ -1395,11 +1577,15 @@ def command_deploy(args) -> int:
 
     # 用项目名更新老项目：先探测这个名字是否已有项目，避免名字写错时误建一个重复项目。
     if project_name and not explicit_id:
+        if getattr(args, "create", False) and record.get("project_id") and record.get("directory_name") == project_name:
+            return die("同名项目已绑定，未创建或覆盖。新建请使用不同目录名。")
         record_name = str(record.get("directory_name") or "").strip()
         if not (int(record.get("project_id") or 0) and record_name == project_name):
             probe = _probe_project_by_name(token, base_url, project_name)
             probe_id = int(probe.get("project_id") or 0)
             if str(probe.get("target_action") or "") == "update" and probe_id:
+                if getattr(args, "create", False):
+                    return die("目标名称已存在，未覆盖旧项目。请核对目录名。")
                 probe_url = str(probe.get("run_url") or "")
                 info(f"[匹配到老项目] 项目名 {project_name} → #{probe_id}{('（' + probe_url + '）') if probe_url else ''}，本次为更新。")
                 manifest["project_id"] = probe_id
@@ -1408,6 +1594,12 @@ def command_deploy(args) -> int:
                 if probe_url:
                     record["run_url"] = probe_url
             elif getattr(args, "create", False):
+                if probe.get("target_action") != "create":
+                    return die("未能确认目录名可用，已停止，未覆盖原项目。")
+                # 先前的编号和哈希不能参与新目标的去重、停机或上传。
+                record = {k: v for k, v in record.items() if k not in (
+                    "project_id", "directory_name", "run_url", "project_kind", "last_package_hash")}
+                manifest.pop("project_id", None)
                 info(f"[新建] 项目名 {project_name} 没有匹配到已有项目，已按 --create 新建。")
             else:
                 info(f"[未找到项目] 没有找到项目名「{project_name}」对应的已上传项目。")
@@ -1416,8 +1608,9 @@ def command_deploy(args) -> int:
                 info("  3) 确实要新建一个新项目，请加 --create。")
                 return die(f"项目名 {project_name} 未匹配到已有项目", 2)
 
-    files, skipped = collect_files(project_dir, args.only)
-    files = _drop_manifest_file(files, args, project_dir)
+    files, skipped, missing_assets = collect_publish_package(project_dir, args, manifest)
+    if missing_assets:
+        info("[提示] 页面引用了但本地不存在的文件（线上会 404，请确认）：" + "、".join(missing_assets))
     if not files:
         return die("没有可上传的文件（检查 --only 或目录是否为空）")
     problems = check_sizes(files)
@@ -1434,15 +1627,24 @@ def command_deploy(args) -> int:
         )
         return die("存在体积超限的文件，请精简后重试（或用 --force 跳过本地检查）", 1)
 
+    target_id = int(manifest.get("project_id") or record.get("project_id") or 0)
+    static_site = static_page_package(files)
+    static_target = _project_state(token, base_url, target_id) if static_site and target_id else {}
+    recorded_python = target_id == int(record.get("project_id") or 0) and record.get("project_kind") == "python"
+    if static_site and target_id and static_target.get("is_python", recorded_python):
+        return die("STATIC_TARGET_MISMATCH：静态包对应的线上目标为 Python，未停服或上传。先核对平台类型；无需补 app.py。请核对云端旧文件是否含辅助脚本，保留原网址。", 1)
+
     # 截图：默认自动生成（桌面 / 平板 / 手机），也可用 --screenshots 指定或 --no-screenshot 关闭
     screenshot_paths, screenshot_note = _resolve_screenshots(args, project_dir, manifest)
     if screenshot_note:
         info(f"[截图] {screenshot_note}")
 
     digest = package_hash(files)
+    options_hash = hashlib.sha256(json.dumps({k:v for k,v in manifest.items() if k != 'project_id'}, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if (
+        record.get('last_options_hash') == options_hash and
         not args.force
-        and record.get("project_id")
+        and target_id and target_id == int(record.get("project_id") or 0)
         and record.get("last_package_hash") == digest
         and int(record.get("screenshot_count") or 0) == len(screenshot_paths)
     ):
@@ -1462,9 +1664,10 @@ def command_deploy(args) -> int:
 
     body_files: list[tuple[str, str, bytes]] = []
     paths: dict[str, str] = {}
-    for index, (relative, absolute) in enumerate(files):
+    stamped = stamp_asset_versions(files)
+    for index, (relative, absolute, override) in enumerate(stamped):
         try:
-            content = absolute.read_bytes()
+            content = override if override is not None else absolute.read_bytes()
         except OSError as exc:
             return die(f"读取文件失败：{relative} ({exc})")
         body_files.append((f"online_files[{index}]", ascii_filename(Path(relative).name, index), content))
@@ -1481,8 +1684,7 @@ def command_deploy(args) -> int:
     ]
     # Python 项目：平台不允许在运行中更新文件（可能直接拒绝，也可能静默不生效），
     # 所以先停、传完再自动恢复上线，避免出现「改了代码但网址没变」。
-    target_id = int(manifest.get("project_id") or record.get("project_id") or 0)
-    target_state = _project_state(token, base_url, target_id)
+    target_state = static_target if static_site else _project_state(token, base_url, target_id)
     deploy_status = str(target_state.get("deploy_status") or "")
     is_python_target = bool(target_state.get("is_python"))
     was_live = bool(target_state.get("healthy")) or deploy_status in ("success", "running")
@@ -1509,6 +1711,8 @@ def command_deploy(args) -> int:
         )
 
     status, payload = _upload_once()
+    if status >= 400 and static_site and "正在运行中" in str(payload.get("message") or ""):
+        return die("STATIC_TARGET_MISMATCH：静态包遇到运行中的后端，未停服，先核对项目类型。", 1)
     if status >= 400 and "正在运行中" in str(payload.get("message") or ""):
         # 兜底：状态查询没看出在运行，但平台仍拒绝更新 → 停止后重试一次
         info("[提示] 项目正在运行导致更新被拒：先停止后重试…")
@@ -1548,11 +1752,13 @@ def command_deploy(args) -> int:
         "site": str(manifest.get("site") or record.get("site") or DEFAULT_SITE),
         "site_base": site_base_for_manifest(manifest, base_url),
         "project_id": data.get("project_id"),
+        "cloud_version": data.get("version") or "",
         "directory_name": data.get("directory_name"),
         "run_url": run_url,
         "project_kind": "python" if data.get("is_python") else "static",
         "last_upload_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "last_package_hash": digest,
+        "last_options_hash": options_hash,
         "file_count": len(files),
         "screenshot_count": len(screenshot_paths),
     })
@@ -1574,6 +1780,7 @@ def command_deploy(args) -> int:
 
     info(f"上传成功（{data.get('action')}）：项目 #{data.get('project_id')}")
     info(f"网址：{run_url}")
+    info("[上传回执] 文件已接收，页面及业务功能尚未验收。")
     warnings = [str(item) for item in (data.get("warnings") or [])]
     for warning in warnings:
         info(f"[提示] {warning}")
@@ -1596,7 +1803,12 @@ def command_deploy(args) -> int:
         result="ok",
         detail=f"平台动作：{data.get('action') or 'deploy'}",
     )
-    if data.get("is_python"):
+    online = 'online' in manifest.get('display_options', ['online'])
+    if not online:
+        info("仅本地运行，已跳过云端启动和健康检查。")
+    if online and data.get("is_python") and static_site:
+        return die("STATIC_TARGET_MISMATCH：文件已接收，但云端类型与静态包不符。请核对平台类型，不重构、不反复重传。", 1)
+    if online and data.get("is_python"):
         info(f"Python 项目：入口 {data.get('entry_file') or '-'}，框架 {data.get('framework') or '-'}")
         deployed_id = int(data.get("project_id") or 0)
         if restart_after:
@@ -1616,6 +1828,7 @@ def command_deploy(args) -> int:
                     result="failed",
                     detail=str(run_payload.get("message") or run_status),
                 )
+                return 1
             elif getattr(args, "no_wait", False):
                 info("已提交重新部署，可用 status 查看进度。")
                 append_dev_log(
@@ -1773,7 +1986,9 @@ def command_status(args) -> int:
     if status >= 400:
         return die(payload.get("message") or f"查询失败（HTTP {status}）", 1)
     data = payload.get("data") or {}
-    info(f"部署状态：{data.get('deploy_status', '-')}  健康：{data.get('healthy')}")
+    info(f"部署状态：{data.get('deploy_status', '-')}  健康：{data.get('healthy')}  is_python={data.get('is_python', '未知')}")
+    if data.get("error_code") == "PYTHON_ENTRY_MISSING":
+        info("先用 preflight --dry-run 检查本地包。纯静态站应核对线上项目类型，不必改写网站。")
     if data.get("run_url"):
         info(f"网址：{data['run_url']}")
     for key in ("error_code", "error_message", "suggestion"):
@@ -1986,6 +2201,8 @@ def build_parser() -> argparse.ArgumentParser:
             target.add_argument("--directory-name", default="", help="项目目录名")
             target.add_argument("--pageindex", default="", help="首页文件名")
             target.add_argument("--publish-status", default="", help="draft / private / approved")
+            target.add_argument("--version", default="", help="版本号；不填由平台自动 +0.0.1")
+            target.add_argument("--version-note", default="", dest="version_note", help="这一版改了什么（一句话）")
             target.add_argument("--only", nargs="*", default=None, help="只上传指定相对路径")
 
     p = sub.add_parser("whoami", help="校验令牌")

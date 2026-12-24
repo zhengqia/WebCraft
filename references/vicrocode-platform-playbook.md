@@ -52,6 +52,7 @@ For an existing app, audit its route, API calls, persistence and upload assumpti
 - File uploads show progress, serialize requests, lock related controls while uploading/clearing, and return JSON on success and failure.
 - Reconcile metadata rows with runtime files after upload or restore. Never rely on stale `localStorage` previews.
 - Administrative block/delete/appeal actions need an auditable record and a visible reason; use webpage overlays for confirmation.
+- **Never use native `alert()` / `confirm()` / `prompt()`** (they show up as an OS-style dialog window outside the app). Every confirmation — including delete actions — must be an in-page modal/banner rendered by the app itself.
 
 ## 4. Python projects and APIs
 

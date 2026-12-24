@@ -4,15 +4,14 @@ Load this file whenever the app needs AI or model capability.
 
 ## 1. Default Strategy
 
-Do not default to VicroCode's own model API or any platform-managed service.
+Inside VicroCode / OrianX, default to the **platform model center** through the built-in `modelhub` skill, not to a self-hosted or third-party key:
 
-Instead:
+1. Read `modelhub/SKILL.md` and its desktop section.
+2. **Development-time calls** (testing a prompt / model while building): if the desktop user is already logged in, use `python scripts/vico_desktop_model.py whoami` / `chat`. It identifies the user via `POST /api/charge/verify-user` and never prints the key. Do not ask the user to register a third-party provider or paste a key.
+3. **Runtime calls inside the delivered app**: use the platform model gateway (`/api/gateway/v1/...`) with a Credential Vault slot or a project-scoped key injected by the platform. Never ship a raw `sk-...` key in front-end code.
+4. Only fall back to the user's own provider when they explicitly ask for it, or when the platform model center cannot serve the required capability. In that case collect the minimum configuration safely (section 2) and still route the secret through Credential Vault when the project must be clone-ready.
 
-1. Ask which model provider or API the user wants to use.
-2. Ask for the minimum configuration needed to integrate it safely.
-3. Implement against the user's chosen provider.
-
-If the developer wants Credential Vault or clone support, keep the chosen provider protocol but route authentication through the hosted API identifier. Read [credential-proxy-and-cloning.md](credential-proxy-and-cloning.md) and do not ask the user to paste the raw API key into the project or coding conversation.
+Do not hardcode model names into endpoint source; let the platform's primary/fallback development models handle AI-assisted development.
 
 ## 2. Required Information To Collect
 

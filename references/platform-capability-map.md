@@ -6,12 +6,33 @@ Load this file whenever the user asks "平台能不能做 X"、"这个功能怎�
 
 | 用户想要 | 平台能力 | 让用户去哪里创建 | 你只需要向用户索要 | 项目里怎么接 | 令牌 |
 | --- | --- | --- | --- | --- | --- |
+| 识别「当前登录的是哪个 VicroCode 用户」 | 站内登录态查询 | 不需要创建 | 无（同源页面直接调） | `POST /api/charge/verify-user`（带 Cookie），返回 `is_logged_in / username / nickname`；本地部署没有平台登录态时退回自己的账号；**要求登录/显示用户名时页面必须有可见欢迎语（如「心易，您好！」）展示 `nickname || username`，不能只在内部使用** | 同源会话 |
 | 调用需要密钥的第三方 API（支付、短信、地图、OAuth、快递…） | 密钥托管（Credential Vault） | `/credential-vault`（即 `/user-center/my-tokens?tab=credential-vault`） | 托管 API 名称、提供方、完整 base/端点地址、认证方式、稳定的项目内标识（例如 `payment_api`） | 前端：`fetch('__vicro_proxy__/{identifier}/{path}')`；Python 后端：用注入的 `VICRO_BACKEND_INTERNAL_URL` + `VICRO_PROJECT_PROXY_PATH` + `VICRO_PROJECT_PROXY_TOKEN` | 不需要令牌（平台在代理层注入密钥） |
 | 调用 AI 模型（文本/图片/视频/嵌入） | AI 模型中心（网关） | `/user-api-center` | 供应商或中转站、协议族、base URL、模型名、能力类型 | `POST /api/gateway/v1/chat/completions`（另有 `/responses`、`/images/generations`、`/images/edits`、`/videos/generations`、`/messages`、`/gemini/...`） | `sk-ant-...` |
 | 文档检索、知识问答、资料库 | 知识库 | `/backend-manager/knowledge-bases` | 知识库公开 ID、检索策略（`keyword` / `semantic` / `hybrid` / `hybrid_mmr`）、top-k、`answer_mode`（默认 `json`） | `POST /api/v1/knowledge-bases/{public_id}/query/` | `vco_know_...` |
 | 保存订单、会员、配置等结构化数据（不想自己写库） | 独立数据库（SQLite） | `/backend-manager/databases` | 数据库公开 ID、表名、字段与索引需求 | `/api/v1/databases/{public_id}/tables/{table}/records/` | `vco-data-...` |
 | 管理项目自带 SQLite（表、行、备份、恢复、上传确认） | 平台项目数据库管理 | `/backend-manager/python/project/{projectId}` | 项目 ID | `/api/python/database/{projectId}/...` | 同源会话（无需令牌） |
 | 做一个给别人复用的 HTTP 函数 | API 端点托管 | `/user-center/api-endpoint-hosting` | 输入变量、输出字段、类型、必填项、示例 | 平台调用 `def handler(payload, context)`；使用方按详情页给出的地址调用（`/api/v1/tools/{slug}/invoke/`） | `vco_api_...` |
+
+**API 工具「上传 ≠ 可调用」（2026-12-11 必读）**：桌面端 / 智能体上传 API 工具只是建了一份
+**草稿**（`HostedEndpoint`，状态 `draft`）；要能被调用，还需要一个**已发布的 `EndpointVersion`**。
+所以：
+- 上传成功只代表「已上传」，**不要**对用户说「已发布 / 已经能调用」；
+- 私有 / unlisted 工具要能在网站工作区测试通过后提交审核；审核通过（`status=published` 且有 `live_version`）才可调用；
+- 界面口径只有四种状态：**草稿（已上传）/ 测试通过 / 审核中 / 可调用**，别再用「已发布」一个词混过去；
+- **API 工具是纯无状态**：每次调用是临时进程，跑完即删，不能写文件 / SQLite 留到下一次。
+  需要「客户端直连、核心代码和客户数据都在云端」时，账本要放**平台独立数据库**
+  （`/backend-manager/databases`，`vco-data-` 令牌），由调用方读写；不要让 API 工具自己存数据。
+
+**做多成员系统时看「项目组」**：如果这次要产出后台 + API + 客户端多个要互相配合的成品，
+桌面端会建立**项目组**（`project-groups/`），并生成一份**组契约 GROUP.md**（唯一施工图：
+谁调谁、账本放哪、接口清单）。开发时必须遵守三条：**账本只一本、规则只写一份、
+客户端不直接持有核心规则**；改接口要同时改契约，收工必须写一张变更卡片。
+
+**组契约由桌面端直接注入到本次任务要求里**（通常还带契约文件路径）。开发 AI 不需要、
+也不应该用 `list_dir` / `grep_files` / `read_file` 去磁盘找 GROUP.md、契约或接口清单 ——
+那是白费步数。契约正文里没写清的接口细节，按需求设计后写进变更卡片的 `interfaces` 字段。
+详见桌面端 `docs/desktop/项目组与任务链设计.md`。
 | 把自己的能力/流程封装成技能上架 | SKILL 开发 | `/user-center/skill-development`（使用者侧 `/user-center/my-skills`，详情页 `/skills/{slug}`） | 技能名、用途、SKILL 包内容、收费声明 | 见 [skill-development-and-publishing.md](skill-development-and-publishing.md) | 使用者用各自令牌 |
 | 把网页/Python 项目传上去（含改完自动更新） | 智能部署（agent-deploy） | 无需页面，用脚本 | 一次 `vco-wc-` 令牌；升级已有应用时提供项目 ID | `python scripts/vicrocode_deploy.py sync --dir <project>` | `vco-wc-...` |
 | 用户文件上传、预览、配额 | 文件管理器 | `/backend-manager/files` | 需要的文件类型与大小上限 | 平台后端资源接口（同源会话） | 同源会话 |

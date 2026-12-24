@@ -1,3 +1,7 @@
+## Upload and runtime checks
+
+Use preflight --dry-run to inspect the local package. A root index.html with Python only under tools/, tests/ or scripts/ and no Python dependency manifest is packaged as static during automatic collection. Explicit --only lists are caller-selected. A Python target with a static package requires a platform type check before retrying. Do not add a server to fix a classification mismatch. A bound project always updates its original ID and URL. Never remove the binding or use --create to change an address. Only after confirmed deletion in the cloud may the same local project be published again as new. Report the upload receipt separately from runtime health and functional checks.
+
 # Agent Deploy — 智能体一键上传、更新与自动部署
 
 Read this file whenever the user asks to upload / update / deploy a finished project to
@@ -251,17 +255,27 @@ path: they exist only for the case where you genuinely cannot produce the conten
 3. **Tags** (≤ 5): concrete words for the feature area; avoid vague filler such as "工具" / "在线".
 4. **TDK**: `seo_title` / `seo_description` / `seo_keywords` (keywords ≤ 200 characters). Keep them
    aligned with the real page content; no keyword stuffing.
-5. **Screenshots**: at least desktop + mobile; three images (desktop `1440x900`, tablet `1024x768`,
-   mobile `390x844`) are ideal. They must show the real finished UI above the fold with data loaded —
-   not an empty shell, a loading state, or an error page.
+5. **Screenshots** (policy updated 2026-12-02): a **first publish** may include at most **3** images
+   (desktop + mobile is enough). On a **later modification**, decide by what actually changed:
+   - visible UI barely changed (bug fix, copy, data, SEO, backend) → **upload none**
+     (`--no-screenshot`); the platform keeps the existing images;
+   - the UI changed noticeably (layout, a new major section/page, an obvious redesign) → replace them
+     with at most 3 fresh images. When you upload a new set, the platform **replaces** the old set
+     (the desktop client sets `replace_screenshots`), so the project never accumulates duplicates.
+   Images must show the real finished UI above the fold with data loaded — not an empty shell, a
+   loading state, or an error page.
 6. **FAQ** (3 pairs, `faq` in `vicrocode.project.json`): the questions a real visitor asks before using
    the tool — is it free, do I need to install or sign up, does it work on a phone. Answer only from
    what the app actually does; never invent prices, quotas, or features. They render as a visible
    "常见问题" block plus `FAQPage` structured data, which is what AI answer engines quote.
-7. **Publish status**: leave it alone by default (see 11.3).
+7. **Version note** (2026-12-02): pass `--version-note "<one line: what changed>"`. Do **not** pass
+   `--version` unless the user asks for a specific number — the platform increments the patch number
+   automatically on every file update (1.0.0 → 1.0.1 → …), and the note appears in 版本管理 on the
+   edit page within seconds.
+8. **Publish status**: leave it alone by default (see 11.3).
 
 Put the text into `vicrocode.project.json` (or pass `--title` / `--description` / `--tags`), and pass
-the images with `--screenshots desktop.png,mobile.png`.
+the images with `--screenshots desktop.png,mobile.png` only when the screenshot rule above says so.
 
 ### 11.2 Check your own work
 
